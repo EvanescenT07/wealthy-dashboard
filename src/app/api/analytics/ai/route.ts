@@ -11,6 +11,7 @@ import {
 import { getNextWibMidnightIso, getWibDateKey } from "@/lib/mcp-auth";
 import type {
   AiAnalyticsApiResponse,
+  AiAnalyticsErrorCode,
   AiFinancialAnalysis,
   DeterministicFinancialMetrics,
   IndonesiaMacroContext,
@@ -18,6 +19,9 @@ import type {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const PENDING_MODEL_MARKER = "__PENDING__";
+const PENDING_STALE_MS = 5 * 60 * 1000;
 
 function mapReportRecord(record: {
   id: string;
@@ -39,6 +43,15 @@ function mapReportRecord(record: {
   };
 }
 
+function errorResponse(
+  status: number,
+  error: string,
+  code: AiAnalyticsErrorCode,
+  extra?: Record<string, unknown>
+) {
+  return NextResponse.json({ error, code, ...extra }, { status });
+}
+
 export async function GET(request: NextRequest) {
   const session = await requireAuthSession(request);
   if (!session) {
@@ -50,23 +63,36 @@ export async function GET(request: NextRequest) {
   const configured = isGeminiConfigured();
 
   try {
-    const [todayReport, latestReport] = await Promise.all([
-      prisma.aiAnalyticsReport.findUnique({
-        where: {
-          userId_reportDateKey: {
-            userId: session.userId,
-            reportDateKey: reportDateKeyWib,
-          },
-        },
-        select: { id: true },
-      }),
-      prisma.aiAnalyticsReport.findFirst({
-        where: { userId: session.userId },
-        orderBy: { createdAt: "desc" },
-      }),
-    ]);
+    const [todayReport, latestCompletedReport] = await prisma.$transaction(
+      async (tx) => {
+        return Promise.all([
+          tx.aiAnalyticsReport.findUnique({
+            where: {
+              userId_reportDateKey: {
+                userId: session.userId,
+                reportDateKey: reportDateKeyWib,
+              },
+            },
+            select: { id: true, modelUsed: true, createdAt: true },
+          }),
+          tx.aiAnalyticsReport.findFirst({
+            where: {
+              userId: session.userId,
+              modelUsed: { not: PENDING_MODEL_MARKER },
+            },
+            orderBy: { createdAt: "desc" },
+          }),
+        ]);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }
+    );
 
-    const usedToday = todayReport ? 1 : 0;
+    const isActiveTodayRecord =
+      todayReport !== null &&
+      (todayReport.modelUsed !== PENDING_MODEL_MARKER ||
+        Date.now() - todayReport.createdAt.getTime() < PENDING_STALE_MS);
+
+    const usedToday = isActiveTodayRecord ? 1 : 0;
     const payload: AiAnalyticsApiResponse = {
       configured,
       canGenerateToday: configured && usedToday === 0,
@@ -74,7 +100,9 @@ export async function GET(request: NextRequest) {
       usedToday,
       reportDateKeyWib,
       nextAvailableAtIso,
-      latestReport: latestReport ? mapReportRecord(latestReport) : null,
+      latestReport: latestCompletedReport
+        ? mapReportRecord(latestCompletedReport)
+        : null,
     };
 
     return NextResponse.json(payload, { status: 200 });
@@ -86,12 +114,10 @@ export async function GET(request: NextRequest) {
         message: error.message,
       });
       if (error.code === "P2021") {
-        return NextResponse.json(
-          {
-            error:
-              "AiAnalyticsReport table does not exist yet. Run `bunx prisma db push` to sync the database schema.",
-          },
-          { status: 503 }
+        return errorResponse(
+          503,
+          "AiAnalyticsReport table does not exist yet. Run `bunx prisma migrate deploy` (or `bunx prisma db push`) to sync the database schema.",
+          "SCHEMA_NOT_MIGRATED"
         );
       }
     }
@@ -100,9 +126,10 @@ export async function GET(request: NextRequest) {
       userId: session.userId,
       error,
     });
-    return NextResponse.json(
-      { error: "Failed to load AI analytics status." },
-      { status: 500 }
+    return errorResponse(
+      500,
+      "Failed to load AI analytics status.",
+      "INTERNAL_ERROR"
     );
   }
 }
@@ -114,12 +141,10 @@ export async function POST(request: NextRequest) {
   }
 
   if (!isGeminiConfigured()) {
-    return NextResponse.json(
-      {
-        error:
-          "GEMINI_API_KEY is not configured on the server. Add it to .env and restart.",
-      },
-      { status: 503 }
+    return errorResponse(
+      503,
+      "GEMINI_API_KEY is not configured on the server. Add it to .env and restart.",
+      "UNCONFIGURED"
     );
   }
 
@@ -127,52 +152,70 @@ export async function POST(request: NextRequest) {
   const nextAvailableAtIso = getNextWibMidnightIso();
 
   try {
-    const existingToday = await prisma.aiAnalyticsReport.findUnique({
+    await prisma.aiAnalyticsReport.deleteMany({
       where: {
-        userId_reportDateKey: {
-          userId: session.userId,
-          reportDateKey: reportDateKeyWib,
-        },
+        userId: session.userId,
+        reportDateKey: reportDateKeyWib,
+        modelUsed: PENDING_MODEL_MARKER,
+        createdAt: { lt: new Date(Date.now() - PENDING_STALE_MS) },
+      },
+    });
+
+    const metrics = await buildDeterministicFinancialMetrics();
+    if (metrics.monthlySeries.length === 0) {
+      return errorResponse(
+        400,
+        "No ledger transactions found. Import an Excel statement before generating an AI financial brief.",
+        "EMPTY_LEDGER"
+      );
+    }
+
+    const reserved = await prisma.aiAnalyticsReport.create({
+      data: {
+        userId: session.userId,
+        reportDateKey: reportDateKeyWib,
+        modelUsed: PENDING_MODEL_MARKER,
+        metricsJson: {},
+        macroContextJson: {},
+        analysisJson: {},
       },
       select: { id: true },
     });
 
-    if (existingToday) {
-      return NextResponse.json(
-        {
-          error:
-            "Daily AI brief limit (1/day) already used today. Next brief unlocks at 00:00 WIB.",
-          reportDateKeyWib,
-          nextAvailableAtIso,
+    let updated;
+    try {
+      const { modelUsed, macroContext, analysis } =
+        await generateFinancialInsights(metrics);
+
+      updated = await prisma.aiAnalyticsReport.update({
+        where: { id: reserved.id },
+        data: {
+          modelUsed,
+          metricsJson: metrics as unknown as Prisma.InputJsonValue,
+          macroContextJson: macroContext as unknown as Prisma.InputJsonValue,
+          analysisJson: analysis as unknown as Prisma.InputJsonValue,
         },
-        { status: 429 }
-      );
+      });
+    } catch (innerError: unknown) {
+      await prisma.aiAnalyticsReport
+        .deleteMany({
+          where: {
+            id: reserved.id,
+            modelUsed: PENDING_MODEL_MARKER,
+          },
+        })
+        .catch((cleanupError: unknown) => {
+          console.error(
+            "[API POST /api/analytics/ai] Failed to release pending slot:",
+            {
+              reservedId: reserved.id,
+              userId: session.userId,
+              cleanupError,
+            }
+          );
+        });
+      throw innerError;
     }
-
-    const metrics = await buildDeterministicFinancialMetrics();
-    if (metrics.monthlySeries.length === 0) {
-      return NextResponse.json(
-        {
-          error:
-            "No ledger transactions found. Import an Excel statement before generating an AI financial brief.",
-        },
-        { status: 400 }
-      );
-    }
-
-    const { modelUsed, macroContext, analysis } =
-      await generateFinancialInsights(metrics);
-
-    const created = await prisma.aiAnalyticsReport.create({
-      data: {
-        userId: session.userId,
-        reportDateKey: reportDateKeyWib,
-        modelUsed,
-        metricsJson: metrics as unknown as Prisma.InputJsonValue,
-        macroContextJson: macroContext as unknown as Prisma.InputJsonValue,
-        analysisJson: analysis as unknown as Prisma.InputJsonValue,
-      },
-    });
 
     const payload: AiAnalyticsApiResponse = {
       configured: true,
@@ -181,16 +224,19 @@ export async function POST(request: NextRequest) {
       usedToday: 1,
       reportDateKeyWib,
       nextAvailableAtIso,
-      latestReport: mapReportRecord(created),
+      latestReport: mapReportRecord(updated),
     };
 
     return NextResponse.json(payload, { status: 201 });
   } catch (error: unknown) {
     if (error instanceof GeminiAnalyticsError) {
-      return NextResponse.json(
-        { error: error.message },
-        { status: error.status }
-      );
+      const responseCode: AiAnalyticsErrorCode =
+        error.code === "PROVIDER_RATE_LIMITED"
+          ? "PROVIDER_RATE_LIMITED"
+          : error.code === "UNCONFIGURED"
+            ? "UNCONFIGURED"
+            : "INTERNAL_ERROR";
+      return errorResponse(error.status, error.message, responseCode);
     }
 
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
@@ -201,23 +247,18 @@ export async function POST(request: NextRequest) {
         message: error.message,
       });
       if (error.code === "P2002") {
-        return NextResponse.json(
-          {
-            error:
-              "Daily AI brief limit (1/day) already used today. Next brief unlocks at 00:00 WIB.",
-            reportDateKeyWib,
-            nextAvailableAtIso,
-          },
-          { status: 429 }
+        return errorResponse(
+          429,
+          "Daily AI brief limit (1/day) already used today. Next brief unlocks at 00:00 WIB.",
+          "DAILY_QUOTA_EXCEEDED",
+          { reportDateKeyWib, nextAvailableAtIso }
         );
       }
       if (error.code === "P2021") {
-        return NextResponse.json(
-          {
-            error:
-              "AiAnalyticsReport table does not exist yet. Run `bunx prisma db push` to sync the database schema.",
-          },
-          { status: 503 }
+        return errorResponse(
+          503,
+          "AiAnalyticsReport table does not exist yet. Run `bunx prisma migrate deploy` (or `bunx prisma db push`) to sync the database schema.",
+          "SCHEMA_NOT_MIGRATED"
         );
       }
     }
@@ -227,9 +268,10 @@ export async function POST(request: NextRequest) {
       reportDateKeyWib,
       error,
     });
-    return NextResponse.json(
-      { error: "Failed to generate AI financial brief." },
-      { status: 500 }
+    return errorResponse(
+      500,
+      "Failed to generate AI financial brief.",
+      "INTERNAL_ERROR"
     );
   }
 }

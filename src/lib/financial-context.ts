@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getWibDateKey } from "@/lib/mcp-auth";
 import type {
@@ -8,7 +9,7 @@ import type {
 
 const WIB_TIMEZONE = "Asia/Jakarta";
 const DEFAULT_MONTHLY_BUDGET_IDR = 5_000_000;
-const MONTH_KEY_REGEX = /^\d{4}-\d{2}$/;
+export const MONTH_KEY_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 export interface TransactionRowLike {
   date: Date;
@@ -22,6 +23,8 @@ export interface TransactionRowLike {
 export interface MomYoySummary {
   referenceMonthKey: string;
   referenceMonthLabel: string;
+  comparisonMode: "full_month" | "month_to_date";
+  elapsedDays: number | null;
   previousMonthKey: string | null;
   previousYearMonthKey: string | null;
   currentMonthExpenseIdr: number;
@@ -33,6 +36,17 @@ export interface MomYoySummary {
   hasYoYHistory: boolean;
   threeMonthAvgExpenseIdr: number;
   savingsRatePct: number;
+}
+
+function getWibDayOfMonth(date: Date): number {
+  return Number.parseInt(getWibDateKey(date).slice(8, 10), 10);
+}
+
+function getDaysInMonth(monthKey: string): number {
+  const [yearStr, monthStr] = monthKey.split("-");
+  const year = Number.parseInt(yearStr, 10);
+  const month = Number.parseInt(monthStr, 10);
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
 export function getWibMonthKey(date: Date): string {
@@ -120,26 +134,44 @@ export function computeMonthlySeriesFromRows(
     buckets.set(monthKey, current);
   }
 
-  return Array.from(buckets.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([monthKey, stats]) => ({
-      monthKey,
-      label: formatMonthLabel(monthKey),
+  if (buckets.size === 0) {
+    return [];
+  }
+
+  const sortedKeys = Array.from(buckets.keys()).sort((a, b) => a.localeCompare(b));
+  const endKey = sortedKeys[sortedKeys.length - 1];
+  const series: MonthlySpendingPoint[] = [];
+
+  let cursor = sortedKeys[0];
+  while (cursor <= endKey) {
+    const stats = buckets.get(cursor) ?? {
+      incomeIdr: 0,
+      expenseIdr: 0,
+      transactionCount: 0,
+    };
+    series.push({
+      monthKey: cursor,
+      label: formatMonthLabel(cursor),
       incomeIdr: stats.incomeIdr,
       expenseIdr: stats.expenseIdr,
       netCashflowIdr: stats.incomeIdr - stats.expenseIdr,
       transactionCount: stats.transactionCount,
-    }));
+    });
+    cursor = shiftMonthKey(cursor, 1);
+  }
+
+  return series;
 }
 
 export function computeMomYoySummary(
   monthlySeries: MonthlySpendingPoint[],
-  referenceMonthKey?: string
+  referenceMonthKey?: string,
+  nowDate: Date = new Date()
 ): MomYoySummary {
   const fallbackMonthKey =
     monthlySeries.length > 0
       ? monthlySeries[monthlySeries.length - 1].monthKey
-      : getWibDateKey().slice(0, 7);
+      : getWibDateKey(nowDate).slice(0, 7);
 
   const resolvedRefKey =
     referenceMonthKey && MONTH_KEY_REGEX.test(referenceMonthKey)
@@ -192,6 +224,8 @@ export function computeMomYoySummary(
   return {
     referenceMonthKey: resolvedRefKey,
     referenceMonthLabel: formatMonthLabel(resolvedRefKey),
+    comparisonMode: "full_month",
+    elapsedDays: null,
     previousMonthKey,
     previousYearMonthKey,
     currentMonthExpenseIdr: currentExpense,
@@ -206,28 +240,110 @@ export function computeMomYoySummary(
   };
 }
 
+export function computeMomYoyFromRows(
+  rows: TransactionRowLike[],
+  referenceMonthKey?: string,
+  nowDate: Date = new Date()
+): MomYoySummary {
+  const monthlySeries = computeMonthlySeriesFromRows(rows);
+  const baseSummary = computeMomYoySummary(
+    monthlySeries,
+    referenceMonthKey,
+    nowDate
+  );
+
+  const todayWibKey = getWibDateKey(nowDate);
+  const currentWibMonthKey = todayWibKey.slice(0, 7);
+  const currentWibDay = Number.parseInt(todayWibKey.slice(8, 10), 10);
+  const daysInRefMonth = getDaysInMonth(baseSummary.referenceMonthKey);
+
+  if (
+    baseSummary.referenceMonthKey !== currentWibMonthKey ||
+    currentWibDay >= daysInRefMonth
+  ) {
+    return baseSummary;
+  }
+
+  const elapsedDays = currentWibDay;
+  const prevMonthCandidate = shiftMonthKey(baseSummary.referenceMonthKey, -1);
+  const prevYearCandidate = shiftMonthKey(baseSummary.referenceMonthKey, -12);
+
+  let mtdRefExpense = 0;
+  let mtdPrevMonthExpense = 0;
+  let mtdPrevYearExpense = 0;
+
+  for (const row of rows) {
+    if (row.type !== "EXPENSE") {
+      continue;
+    }
+    if (getWibDayOfMonth(row.date) > elapsedDays) {
+      continue;
+    }
+    const rowMonthKey = getWibMonthKey(row.date);
+    const amount = Number(row.amountIdr);
+    if (rowMonthKey === baseSummary.referenceMonthKey) {
+      mtdRefExpense += amount;
+    } else if (rowMonthKey === prevMonthCandidate) {
+      mtdPrevMonthExpense += amount;
+    } else if (rowMonthKey === prevYearCandidate) {
+      mtdPrevYearExpense += amount;
+    }
+  }
+
+  const hasPrevMonth = baseSummary.previousMonthKey !== null;
+  const momExpenseDiffIdr = hasPrevMonth
+    ? mtdRefExpense - mtdPrevMonthExpense
+    : null;
+  const momExpenseChangePct = hasPrevMonth
+    ? computePctDelta(mtdRefExpense, mtdPrevMonthExpense)
+    : null;
+
+  const yoyExpenseDiffIdr = baseSummary.hasYoYHistory
+    ? mtdRefExpense - mtdPrevYearExpense
+    : null;
+  const yoyExpenseChangePct = baseSummary.hasYoYHistory
+    ? computePctDelta(mtdRefExpense, mtdPrevYearExpense)
+    : null;
+
+  return {
+    ...baseSummary,
+    referenceMonthLabel: `${formatMonthLabel(baseSummary.referenceMonthKey)} (MTD Day ${elapsedDays})`,
+    comparisonMode: "month_to_date",
+    elapsedDays,
+    momExpenseDiffIdr,
+    momExpenseChangePct,
+    yoyExpenseDiffIdr,
+    yoyExpenseChangePct,
+  };
+}
+
 export async function buildDeterministicFinancialMetrics(options?: {
   referenceMonth?: string;
 }): Promise<DeterministicFinancialMetrics> {
-  const [transactions, wallets, budgetSetting] = await Promise.all([
-    prisma.transaction.findMany({
-      include: {
-        wallet: {
-          select: { id: true, name: true },
-        },
-      },
-      orderBy: { date: "desc" },
-    }),
-    prisma.wallet.findMany({
-      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-    }),
-    prisma.budgetSetting.findUnique({
-      where: { id: "default" },
-    }),
-  ]);
+  const [transactions, wallets, budgetSetting] = await prisma.$transaction(
+    async (tx) => {
+      return Promise.all([
+        tx.transaction.findMany({
+          include: {
+            wallet: {
+              select: { id: true, name: true },
+            },
+          },
+          orderBy: { date: "desc" },
+        }),
+        tx.wallet.findMany({
+          orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+        }),
+        tx.budgetSetting.findUnique({
+          where: { id: "default" },
+        }),
+      ]);
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }
+  );
 
   const monthlySeries = computeMonthlySeriesFromRows(transactions);
-  const summary = computeMomYoySummary(monthlySeries, options?.referenceMonth);
+  const summary = computeMomYoyFromRows(transactions, options?.referenceMonth);
 
   const monthlyBudgetLimitIdr = Number(
     budgetSetting?.monthlyLimitIdr ?? BigInt(DEFAULT_MONTHLY_BUDGET_IDR)
@@ -249,17 +365,34 @@ export async function buildDeterministicFinancialMetrics(options?: {
     (tx) =>
       tx.type === "EXPENSE" && getWibMonthKey(tx.date) === summary.referenceMonthKey
   );
+  const mtdLimitDay =
+    summary.comparisonMode === "month_to_date" ? summary.elapsedDays : null;
+  const refExpenseRowsForShift =
+    mtdLimitDay !== null
+      ? refExpenseRows.filter((tx) => getWibDayOfMonth(tx.date) <= mtdLimitDay)
+      : refExpenseRows;
   const prevExpenseRows = summary.previousMonthKey
     ? transactions.filter(
         (tx) =>
-          tx.type === "EXPENSE" && getWibMonthKey(tx.date) === summary.previousMonthKey
+          tx.type === "EXPENSE" &&
+          getWibMonthKey(tx.date) === summary.previousMonthKey &&
+          (mtdLimitDay === null || getWibDayOfMonth(tx.date) <= mtdLimitDay)
       )
     : [];
 
   const currentCategoryTotals = new Map<string, number>();
+  const shiftCategoryTotals = new Map<string, number>();
   const previousCategoryTotals = new Map<string, number>();
   const subcategoryTotals = new Map<string, number>();
   const walletExpenseTotals = new Map<string, number>();
+
+  for (const tx of refExpenseRowsForShift) {
+    const amount = Number(tx.amountIdr);
+    shiftCategoryTotals.set(
+      tx.category,
+      (shiftCategoryTotals.get(tx.category) ?? 0) + amount
+    );
+  }
 
   for (const tx of refExpenseRows) {
     const amount = Number(tx.amountIdr);
@@ -289,23 +422,25 @@ export async function buildDeterministicFinancialMetrics(options?: {
   }
 
   const allShiftCategories = new Set([
-    ...currentCategoryTotals.keys(),
+    ...shiftCategoryTotals.keys(),
     ...previousCategoryTotals.keys(),
   ]);
+  const shiftRefTotal = Array.from(shiftCategoryTotals.values()).reduce(
+    (sum, val) => sum + val,
+    0
+  );
 
   const topCategoryShifts: CategoryShiftItem[] = Array.from(allShiftCategories)
     .map((category) => {
-      const currentMonthIdr = currentCategoryTotals.get(category) ?? 0;
+      const currentMonthIdr = shiftCategoryTotals.get(category) ?? 0;
       const previousMonthIdr = previousCategoryTotals.get(category) ?? 0;
       const momChangePct =
         summary.previousMonthKey !== null
           ? computePctDelta(currentMonthIdr, previousMonthIdr)
           : null;
       const sharePct =
-        summary.currentMonthExpenseIdr > 0
-          ? Number(
-              ((currentMonthIdr / summary.currentMonthExpenseIdr) * 100).toFixed(1)
-            )
+        shiftRefTotal > 0
+          ? Number(((currentMonthIdr / shiftRefTotal) * 100).toFixed(1))
           : 0;
       return {
         category,
@@ -403,6 +538,8 @@ export async function queryMomYoyComparison(referenceMonth?: string) {
   return {
     referenceMonthKey: metrics.referenceMonthKey,
     referenceMonthLabel: metrics.referenceMonthLabel,
+    comparisonMode: metrics.comparisonMode,
+    elapsedDays: metrics.elapsedDays,
     previousMonthKey: metrics.previousMonthKey,
     previousYearMonthKey: metrics.previousYearMonthKey,
     currentMonthExpenseIdr: metrics.currentMonthExpenseIdr,
@@ -556,7 +693,7 @@ export async function querySpendingAnomalies(options: {
     (tx) => getWibMonthKey(tx.date) === targetMonthKey
   );
   const baselineRows = transactions.filter(
-    (tx) => getWibMonthKey(tx.date) !== targetMonthKey
+    (tx) => getWibMonthKey(tx.date) < targetMonthKey
   );
 
   const categoryBaselines = new Map<

@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import type {
   AiAnalyticsApiResponse,
+  AiAnalyticsErrorCode,
   AiFinancialAnalysis,
 } from "@/lib/ai-analytics-types";
 import { formatCompactIdr, formatIdr } from "@/lib/utils";
@@ -33,6 +34,7 @@ interface AiFinancialInsightsCardProps {
 
 interface ApiErrorState {
   status: number;
+  code?: AiAnalyticsErrorCode | string;
   message: string;
 }
 
@@ -187,12 +189,19 @@ async function parseErrorResponse(
   fallbackMessage: string
 ): Promise<ApiErrorState> {
   try {
-    const payload = (await response.json()) as { error?: unknown };
+    const payload = (await response.json()) as {
+      error?: unknown;
+      code?: unknown;
+    };
     const message =
       typeof payload.error === "string" && payload.error.trim().length > 0
         ? payload.error
         : fallbackMessage;
-    return { status: response.status, message };
+    const code =
+      typeof payload.code === "string" && payload.code.trim().length > 0
+        ? payload.code
+        : undefined;
+    return { status: response.status, code, message };
   } catch {
     return { status: response.status, message: fallbackMessage };
   }
@@ -306,7 +315,7 @@ export function AiFinancialInsightsCard({
           `Failed to generate AI spending brief (HTTP ${response.status}).`
         );
         setErrorState(parsedError);
-        if (response.status === 429) {
+        if (parsedError.code === "DAILY_QUOTA_EXCEEDED") {
           void requestAiAnalyticsStatus().then((result) => {
             applyStatusResult(result, true);
           });
@@ -338,6 +347,13 @@ export function AiFinancialInsightsCard({
     usedToday >= 1 || (statusData !== null && !canGenerateToday && configured)
       ? "Daily Quota: 1/1 Used (Resets 00:00 WIB)"
       : "Daily Quota: 0/1 Used";
+
+  const isDailyQuotaError = errorState?.code === "DAILY_QUOTA_EXCEEDED";
+  const errorHeading = isDailyQuotaError
+    ? "Daily Brief Quota Reached"
+    : errorState?.code === "PROVIDER_RATE_LIMITED"
+      ? "Gemini Provider Rate Limit"
+      : "Unable to Complete AI Spending Brief";
 
   return (
     <section
@@ -411,9 +427,7 @@ export function AiFinancialInsightsCard({
             />
             <div className="min-w-0">
               <p className="text-sm font-semibold text-textPrimary">
-                {errorState.status === 429
-                  ? "Daily Brief Quota Reached"
-                  : "Unable to Complete AI Spending Brief"}
+                {errorHeading}
               </p>
               <p className="mt-0.5 break-words text-xs text-textSecondary sm:text-sm">
                 {errorState.message}
@@ -421,7 +435,7 @@ export function AiFinancialInsightsCard({
             </div>
           </div>
 
-          {errorState.status !== 429 && (
+          {!isDailyQuotaError && (
             <button
               type="button"
               onClick={statusData === null ? () => void loadStatus() : handleGenerate}
@@ -571,6 +585,12 @@ export function AiFinancialInsightsCard({
                       <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Ref Month: {latestReport.metrics.referenceMonthLabel}</span>
                     </span>
+                    {latestReport.metrics.comparisonMode === "month_to_date" &&
+                      latestReport.metrics.elapsedDays != null && (
+                        <span className="rounded-md border border-accentPrimary/25 bg-accentPrimary/10 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-accentPrimary">
+                          MTD Day {latestReport.metrics.elapsedDays}
+                        </span>
+                      )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3 text-xs text-textSecondary">
@@ -584,10 +604,14 @@ export function AiFinancialInsightsCard({
                 </div>
 
                 <p className="mt-3 text-sm font-semibold leading-relaxed text-textPrimary">
-                  {latestReport.analysis.executiveSummary}
+                  {isMasked
+                    ? "Hidden while privacy mode is active."
+                    : latestReport.analysis.executiveSummary}
                 </p>
                 <p className="mt-1.5 text-xs leading-relaxed text-textSecondary sm:text-sm">
-                  {latestReport.analysis.monthlySpendingInsight}
+                  {isMasked
+                    ? "Personal spending narrative is hidden while privacy mode is active."
+                    : latestReport.analysis.monthlySpendingInsight}
                 </p>
               </div>
             );
@@ -602,7 +626,9 @@ export function AiFinancialInsightsCard({
                   Monthly Spending
                 </span>
                 <span className="rounded-md bg-surface px-2 py-0.5 text-[11px] font-bold tabular-nums text-textPrimary">
-                  {latestReport.metrics.budgetUtilizationPct.toFixed(1)}% of budget
+                  {isMasked
+                    ? "•••% of budget"
+                    : `${latestReport.metrics.budgetUtilizationPct.toFixed(1)}% of budget`}
                 </span>
               </div>
               <p className="mt-2.5 text-xl font-extrabold tabular-nums text-textPrimary">
@@ -629,9 +655,11 @@ export function AiFinancialInsightsCard({
                 {renderTrendIcon(latestReport.analysis.momAnalysis.direction)}
               </div>
               <p className="mt-2.5 text-xl font-extrabold tabular-nums text-textPrimary">
-                {latestReport.metrics.momExpenseChangePct !== null
-                  ? formatSignedPct(latestReport.metrics.momExpenseChangePct)
-                  : "Insufficient data"}
+                {isMasked
+                  ? "•••%"
+                  : latestReport.metrics.momExpenseChangePct !== null
+                    ? formatSignedPct(latestReport.metrics.momExpenseChangePct)
+                    : "Insufficient data"}
               </p>
               <p className="mt-2 text-xs text-textSecondary">
                 {latestReport.metrics.momExpenseDiffIdr !== null ? (
@@ -642,7 +670,11 @@ export function AiFinancialInsightsCard({
                     )}{" "}
                   </span>
                 ) : null}
-                <span>{latestReport.analysis.momAnalysis.headline}</span>
+                <span>
+                  {isMasked
+                    ? "Hidden while privacy mode is active."
+                    : latestReport.analysis.momAnalysis.headline}
+                </span>
               </p>
             </article>
 
@@ -658,7 +690,9 @@ export function AiFinancialInsightsCard({
               latestReport.metrics.yoyExpenseChangePct !== null ? (
                 <>
                   <p className="mt-2.5 text-xl font-extrabold tabular-nums text-textPrimary">
-                    {formatSignedPct(latestReport.metrics.yoyExpenseChangePct)}
+                    {isMasked
+                      ? "•••%"
+                      : formatSignedPct(latestReport.metrics.yoyExpenseChangePct)}
                   </p>
                   <p className="mt-2 text-xs text-textSecondary">
                     {latestReport.metrics.yoyExpenseDiffIdr !== null ? (
@@ -669,7 +703,11 @@ export function AiFinancialInsightsCard({
                         )}{" "}
                       </span>
                     ) : null}
-                    <span>{latestReport.analysis.yoyAnalysis.headline}</span>
+                    <span>
+                      {isMasked
+                        ? "Hidden while privacy mode is active."
+                        : latestReport.analysis.yoyAnalysis.headline}
+                    </span>
                   </p>
                 </>
               ) : (
@@ -678,7 +716,9 @@ export function AiFinancialInsightsCard({
                     Need 12-month history
                   </p>
                   <p className="mt-2 text-xs text-textSecondary">
-                    {latestReport.analysis.yoyAnalysis.headline}
+                    {isMasked
+                      ? "Hidden while privacy mode is active."
+                      : latestReport.analysis.yoyAnalysis.headline}
                   </p>
                 </>
               )}
@@ -808,10 +848,7 @@ export function AiFinancialInsightsCard({
                     </span>
                     <span className="mt-1 block text-sm font-extrabold tabular-nums text-textPrimary">
                       {latestReport.macroContext.usdIdrRate !== null
-                        ? formatMaskedIdr(
-                            latestReport.macroContext.usdIdrRate,
-                            isMasked
-                          )
+                        ? formatIdr(latestReport.macroContext.usdIdrRate)
                         : "N/A"}
                     </span>
                   </div>
@@ -820,16 +857,18 @@ export function AiFinancialInsightsCard({
                 {/* Comparison Summary & Purchasing Power Impact */}
                 <div className="mt-4 space-y-2.5 text-xs leading-relaxed text-textSecondary sm:text-sm">
                   <p className="text-textPrimary">
-                    {latestReport.analysis.inflationComparison.summary}
+                    {isMasked
+                      ? "Personal inflation comparison summary is hidden while privacy mode is active."
+                      : latestReport.analysis.inflationComparison.summary}
                   </p>
                   <p>
                     <strong className="font-semibold text-textPrimary">
                       Purchasing power impact:{" "}
                     </strong>
-                    {
-                      latestReport.analysis.inflationComparison
-                        .purchasingPowerImpact
-                    }
+                    {isMasked
+                      ? "Hidden while privacy mode is active."
+                      : latestReport.analysis.inflationComparison
+                          .purchasingPowerImpact}
                   </p>
                   <p>{latestReport.macroContext.economicSummary}</p>
                 </div>
@@ -886,19 +925,28 @@ export function AiFinancialInsightsCard({
                   Forecast Rationale &amp; Risk Drivers
                 </h3>
                 <p className="mt-2 text-xs leading-relaxed text-textSecondary sm:text-sm">
-                  {latestReport.analysis.nextMonthPrediction.rationale}
+                  {isMasked
+                    ? "Forecast rationale is hidden while privacy mode is active."
+                    : latestReport.analysis.nextMonthPrediction.rationale}
                 </p>
                 {latestReport.analysis.nextMonthPrediction.riskDrivers.length >
                   0 && (
                   <div className="mt-3 flex flex-wrap gap-2">
-                    {latestReport.analysis.nextMonthPrediction.riskDrivers.map(
-                      (driver, idx) => (
-                        <span
-                          key={`${driver}-${idx}`}
-                          className="rounded-lg border border-borderSubtle bg-surface px-2.5 py-1 text-xs font-medium text-textPrimary"
-                        >
-                          {driver}
-                        </span>
+                    {isMasked ? (
+                      <span className="rounded-lg border border-borderSubtle bg-surface px-2.5 py-1 text-xs font-medium text-textSecondary">
+                        {latestReport.analysis.nextMonthPrediction.riskDrivers.length}{" "}
+                        risk drivers hidden in privacy mode
+                      </span>
+                    ) : (
+                      latestReport.analysis.nextMonthPrediction.riskDrivers.map(
+                        (driver, idx) => (
+                          <span
+                            key={`${driver}-${idx}`}
+                            className="rounded-lg border border-borderSubtle bg-surface px-2.5 py-1 text-xs font-medium text-textPrimary"
+                          >
+                            {driver}
+                          </span>
+                        )
                       )
                     )}
                   </div>
@@ -956,16 +1004,22 @@ export function AiFinancialInsightsCard({
                           </div>
 
                           <h4 className="mt-2 text-sm font-bold text-textPrimary">
-                            {suggestion.title}
+                            {isMasked
+                              ? "Recommendation hidden in privacy mode"
+                              : suggestion.title}
                           </h4>
                           <p className="mt-1 text-xs leading-relaxed text-textSecondary sm:text-sm">
-                            {suggestion.action}
+                            {isMasked
+                              ? "Action details are hidden while privacy mode is active."
+                              : suggestion.action}
                           </p>
                           <p className="mt-1.5 text-xs text-textSecondary">
                             <strong className="font-semibold text-textPrimary">
                               Macro context:{" "}
                             </strong>
-                            {suggestion.macroReason}
+                            {isMasked
+                              ? "Hidden while privacy mode is active."
+                              : suggestion.macroReason}
                           </p>
                         </div>
                       );

@@ -17,9 +17,19 @@ export interface CategoryShiftItem {
   sharePct: number;
 }
 
+export type AiAnalyticsErrorCode =
+  | "DAILY_QUOTA_EXCEEDED"
+  | "PROVIDER_RATE_LIMITED"
+  | "UNCONFIGURED"
+  | "EMPTY_LEDGER"
+  | "SCHEMA_NOT_MIGRATED"
+  | "INTERNAL_ERROR";
+
 export interface DeterministicFinancialMetrics {
   referenceMonthKey: string;
   referenceMonthLabel: string;
+  comparisonMode?: "full_month" | "month_to_date";
+  elapsedDays?: number | null;
   previousMonthKey: string | null;
   previousYearMonthKey: string | null;
   currentMonthExpenseIdr: number;
@@ -166,20 +176,29 @@ export const aiFinancialAnalysisSchema = z.object({
     summary: z.string(),
     purchasingPowerImpact: z.string(),
   }),
-  nextMonthPrediction: z.object({
-    projectedExpenseIdr: z.number(),
-    projectedRangeLowIdr: z.number(),
-    projectedRangeHighIdr: z.number(),
-    confidence: z.enum(["high", "medium", "low"]),
-    rationale: z.string(),
-    riskDrivers: z.array(z.string()),
-  }),
+  nextMonthPrediction: z
+    .object({
+      projectedExpenseIdr: z.number().nonnegative(),
+      projectedRangeLowIdr: z.number().nonnegative(),
+      projectedRangeHighIdr: z.number().nonnegative(),
+      confidence: z.enum(["high", "medium", "low"]),
+      rationale: z.string(),
+      riskDrivers: z.array(z.string()),
+    })
+    .refine(
+      (v) =>
+        v.projectedRangeLowIdr <= v.projectedExpenseIdr &&
+        v.projectedExpenseIdr <= v.projectedRangeHighIdr,
+      {
+        message: "Forecast must satisfy low <= projected <= high.",
+      }
+    ),
   suggestions: z.array(
     z.object({
       title: z.string(),
       category: z.string(),
       priority: z.enum(["high", "medium", "low"]),
-      estimatedMonthlySavingsIdr: z.number().nullable(),
+      estimatedMonthlySavingsIdr: z.number().nonnegative().nullable(),
       action: z.string(),
       macroReason: z.string(),
     })

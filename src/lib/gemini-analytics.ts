@@ -12,17 +12,31 @@ import { getWibDateKey } from "@/lib/mcp-auth";
 
 const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 
+export type GeminiAnalyticsErrorCode =
+  | "UNCONFIGURED"
+  | "PROVIDER_RATE_LIMITED"
+  | "UPSTREAM_ERROR";
+
 export class GeminiAnalyticsError extends Error {
   readonly status: 503 | 429 | 502;
+  readonly code: GeminiAnalyticsErrorCode;
 
   constructor(
     status: 503 | 429 | 502,
     message: string,
+    code?: GeminiAnalyticsErrorCode,
     options?: ErrorOptions
   ) {
     super(message, options);
     this.name = "GeminiAnalyticsError";
     this.status = status;
+    this.code =
+      code ??
+      (status === 429
+        ? "PROVIDER_RATE_LIMITED"
+        : status === 503
+          ? "UNCONFIGURED"
+          : "UPSTREAM_ERROR");
   }
 }
 
@@ -211,6 +225,7 @@ function mapGeminiError(error: unknown, stage: string): GeminiAnalyticsError {
       return new GeminiAnalyticsError(
         429,
         "Gemini API rate limit reached. Please retry in a few moments.",
+        "PROVIDER_RATE_LIMITED",
         { cause: error }
       );
     }
@@ -218,12 +233,14 @@ function mapGeminiError(error: unknown, stage: string): GeminiAnalyticsError {
       return new GeminiAnalyticsError(
         503,
         "Gemini API key is invalid or unauthorized. Verify GEMINI_API_KEY.",
+        "UNCONFIGURED",
         { cause: error }
       );
     }
     return new GeminiAnalyticsError(
       502,
       `Gemini API failed during ${stage} (HTTP ${error.status}).`,
+      "UPSTREAM_ERROR",
       { cause: error }
     );
   }
@@ -235,6 +252,7 @@ function mapGeminiError(error: unknown, stage: string): GeminiAnalyticsError {
     return new GeminiAnalyticsError(
       502,
       `Gemini returned an invalid structured payload during ${stage}.`,
+      "UPSTREAM_ERROR",
       { cause: error }
     );
   }
@@ -243,6 +261,7 @@ function mapGeminiError(error: unknown, stage: string): GeminiAnalyticsError {
   return new GeminiAnalyticsError(
     502,
     `Unexpected failure during ${stage}.`,
+    "UPSTREAM_ERROR",
     { cause: error }
   );
 }
@@ -291,7 +310,8 @@ export async function generateIndonesiaMacroContext(
     if (!rawText.trim()) {
       throw new GeminiAnalyticsError(
         502,
-        "Gemini returned an empty response for Indonesia macro context."
+        "Gemini returned an empty response for Indonesia macro context.",
+        "UPSTREAM_ERROR"
       );
     }
 
@@ -339,7 +359,8 @@ export async function generateFinancialInsights(
   if (!apiKey) {
     throw new GeminiAnalyticsError(
       503,
-      "GEMINI_API_KEY is not configured on the server."
+      "GEMINI_API_KEY is not configured on the server.",
+      "UNCONFIGURED"
     );
   }
 
@@ -383,7 +404,8 @@ export async function generateFinancialInsights(
     if (!rawText.trim()) {
       throw new GeminiAnalyticsError(
         502,
-        "Gemini returned an empty response for financial insights."
+        "Gemini returned an empty response for financial insights.",
+        "UPSTREAM_ERROR"
       );
     }
 

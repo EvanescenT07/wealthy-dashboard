@@ -95,7 +95,7 @@ function createWealthyMcpServer(): McpServer {
       inputSchema: {
         referenceMonth: z
           .string()
-          .regex(/^\d{4}-\d{2}$/, "Expected YYYY-MM format")
+          .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Expected YYYY-MM format (01-12)")
           .optional()
           .describe("Optional reference month in YYYY-MM format (WIB). Defaults to latest month with transactions."),
       },
@@ -116,7 +116,7 @@ function createWealthyMcpServer(): McpServer {
       inputSchema: {
         month: z
           .string()
-          .regex(/^\d{4}-\d{2}$/, "Expected YYYY-MM format")
+          .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Expected YYYY-MM format (01-12)")
           .optional()
           .describe("Optional target month in YYYY-MM format (WIB). Defaults to latest month with transactions."),
         type: z
@@ -160,7 +160,7 @@ function createWealthyMcpServer(): McpServer {
       inputSchema: {
         month: z
           .string()
-          .regex(/^\d{4}-\d{2}$/, "Expected YYYY-MM format")
+          .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Expected YYYY-MM format (01-12)")
           .optional()
           .describe("Optional target month in YYYY-MM format (WIB). Defaults to latest month with expenses."),
         limit: z
