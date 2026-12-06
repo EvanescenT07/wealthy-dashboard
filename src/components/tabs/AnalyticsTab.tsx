@@ -31,6 +31,7 @@ import {
   SkeletonCard,
 } from "@/components/ui/SkeletonCard";
 import { SlidingTabs } from "@/components/ui/sliding-tabs";
+import { AiFinancialInsightsCard } from "@/components/analytics/AiFinancialInsightsCard";
 import { DashboardSummaryData } from "./DashboardTab";
 import { formatCompactIdr, formatIdr } from "@/lib/utils";
 
@@ -253,6 +254,12 @@ export function AnalyticsTab({
           </p>
         </motion.article>
       </div>
+
+      {/* Full-Width AI Spending & Indonesia Macro Brief */}
+      <AiFinancialInsightsCard
+        isMasked={isMasked}
+        onOpenImportExcel={onOpenImportExcel}
+      />
 
       {/* Middle Row: Cashflow Trend Spline Chart + Spending vs Target Line Chart */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
