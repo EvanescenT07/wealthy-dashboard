@@ -5,6 +5,8 @@ const PUBLIC_API_PATHS = new Set([
   "/api/auth/login",
   "/api/auth/register",
   "/api/template/excel",
+  // /api/mcp enforces its own Bearer MCP_API_KEY auth for headless MCP clients.
+  "/api/mcp",
 ]);
 
 const PUBLIC_PAGE_PATHS = new Set(["/login", "/register"]);
@@ -17,7 +19,12 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith("/favicon") ||
     pathname.startsWith("/logo.svg") ||
     pathname.startsWith("/icon.svg") ||
-    pathname.startsWith("/templates")
+    pathname.startsWith("/templates") ||
+    pathname === "/manifest.webmanifest" ||
+    pathname === "/sw.js" ||
+    pathname === "/offline" ||
+    pathname === "/apple-touch-icon.png" ||
+    pathname.startsWith("/icons/")
   ) {
     return NextResponse.next();
   }

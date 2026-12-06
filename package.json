@@ -27,6 +27,8 @@
     "seed": "bun run prisma/seed.ts"
   },
   "dependencies": {
+    "@google/genai": "^3.7.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@prisma/client": "^6.4.1",
     "@radix-ui/react-slider": "^1.6.1",
     "@radix-ui/react-switch": "^1.4.1",
@@ -42,7 +44,8 @@
     "react-dom": "19.3.1",
     "recharts": "^2.15.1",
     "tailwind-merge": "^3.0.1",
-    "xlsx": "^0.18.5"
+    "xlsx": "^0.18.5",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.13.14",

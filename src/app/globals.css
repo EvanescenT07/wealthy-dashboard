@@ -95,3 +95,17 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
+
+/* PWA Safe Area Utilities & Touch Feedback */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}

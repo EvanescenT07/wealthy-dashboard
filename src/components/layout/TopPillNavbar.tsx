@@ -47,7 +47,7 @@ export function TopPillNavbar({
   onLogout,
 }: TopPillNavbarProps) {
   return (
-    <header className="sticky top-0 z-30 border-b border-borderSubtle bg-canvas/90 backdrop-blur-md">
+    <header className="safe-top sticky top-0 z-30 border-b border-borderSubtle bg-canvas/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
         {/* Brand Identity with Custom SVG Asset */}
         <div className="flex items-center gap-3">
