@@ -21,7 +21,8 @@ describe("calculatePercentageChange", () => {
   });
 
   it("computes a rounded percentage change", () => {
-    expect(calculatePercentageChange(150, 100)).toBe(50);
+    expect(calculatePercentageChange(500, 300)).toBe(66.7);
+    expect(calculatePercentageChange(400, 300)).toBe(33.3);
   });
 });
 
