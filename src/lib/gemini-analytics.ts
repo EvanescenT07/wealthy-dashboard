@@ -9,8 +9,9 @@ import {
   type IndonesiaMacroSource,
 } from "@/lib/ai-analytics-types";
 import { getWibDateKey } from "@/lib/mcp-auth";
+import { fetchPublicIndonesiaMacroContext } from "@/lib/indonesia-macro-fallback";
 
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export type GeminiAnalyticsErrorCode =
   | "UNCONFIGURED"
@@ -46,6 +47,10 @@ export function isGeminiConfigured(): boolean {
 
 export function getConfiguredGeminiModel(): string {
   return process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+}
+
+export function isSearchGroundingEnabled(): boolean {
+  return process.env.GEMINI_ENABLE_SEARCH_GROUNDING?.trim().toLowerCase() === "true";
 }
 
 const aiFinancialAnalysisJsonSchema = {
@@ -271,6 +276,14 @@ export async function generateIndonesiaMacroContext(
   model: string
 ): Promise<IndonesiaMacroContext> {
   const todayWib = getWibDateKey();
+  if (!isSearchGroundingEnabled()) {
+    return indonesiaMacroContextSchema.parse(
+      await fetchPublicIndonesiaMacroContext(
+        todayWib,
+        "Live Indonesian macro search grounding is disabled on this environment. Analysis relies on your recorded ledger metrics."
+      )
+    );
+  }
   const prompt = [
     `Today's date in Jakarta (WIB) is ${todayWib}.`,
     "Use Google Search to find the latest official Indonesian macroeconomic indicators:",
@@ -344,6 +357,18 @@ export async function generateIndonesiaMacroContext(
 
     return indonesiaMacroContextSchema.parse(mergedPayload);
   } catch (error: unknown) {
+    if (error instanceof ApiError && error.status === 429) {
+      console.warn(
+        "[GeminiAnalytics:macro_context] Search grounding quota unavailable; falling back to public macro sources.",
+        { status: error.status, model }
+      );
+      return indonesiaMacroContextSchema.parse(
+        await fetchPublicIndonesiaMacroContext(
+          todayWib,
+          "Live Indonesian macro search grounding is unavailable on the current Gemini quota tier. Analysis relies on your recorded ledger metrics."
+        )
+      );
+    }
     throw mapGeminiError(error, "macro_context");
   }
 }
