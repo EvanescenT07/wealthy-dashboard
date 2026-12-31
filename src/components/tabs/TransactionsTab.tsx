@@ -9,6 +9,8 @@ import {
   Flame,
   LayoutGrid,
   List,
+  Pencil,
+  Plus,
   Receipt,
   Search,
   TrendingUp,
@@ -21,6 +23,7 @@ import {
 } from "@/components/ui/SkeletonCard";
 import { SlidingTabs } from "@/components/ui/sliding-tabs";
 import { GlobalFilterState } from "@/components/layout/GlobalFilterBar";
+import type { EditableTransaction } from "@/lib/transaction-validation";
 import { formatIdr } from "@/lib/utils";
 
 interface TransactionRecord {
@@ -72,6 +75,8 @@ interface TransactionsTabProps {
   globalFilters: GlobalFilterState;
   isMasked: boolean;
   refreshTrigger: number;
+  onOpenAddTransaction: () => void;
+  onEditTransaction: (tx: EditableTransaction) => void;
   onOpenImportExcel: () => void;
   onResetFilters: () => void;
 }
@@ -80,6 +85,8 @@ export function TransactionsTab({
   globalFilters,
   isMasked,
   refreshTrigger,
+  onOpenAddTransaction,
+  onEditTransaction,
   onOpenImportExcel,
   onResetFilters,
 }: TransactionsTabProps) {
@@ -350,6 +357,15 @@ export function TransactionsTab({
               },
             ]}
           />
+
+          <button
+            type="button"
+            onClick={onOpenAddTransaction}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#1E40AF] sm:text-sm"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Add Transaction</span>
+          </button>
         </div>
       </div>
 
@@ -357,7 +373,8 @@ export function TransactionsTab({
       {data.transactions.length === 0 ? (
         <EmptyStateCard
           title="No transactions found"
-          description="Upload an Excel spreadsheet or clear your search and filter parameters to view transactions."
+          description="Add a single entry, upload an Excel spreadsheet, or clear your search and filter parameters."
+          onAddTransactionClick={onOpenAddTransaction}
           onImportClick={onOpenImportExcel}
           onResetFilterClick={() => {
             setSearchInput("");
@@ -368,7 +385,7 @@ export function TransactionsTab({
       ) : viewMode === "table" ? (
         <div className="overflow-hidden rounded-2xl border border-borderSubtle bg-surface">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-xs sm:text-sm">
+            <table className="w-full min-w-[780px] text-left text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-borderSubtle bg-elevated/60 text-[11px] font-semibold uppercase tracking-wider text-textSecondary">
                   <th className="py-3.5 pl-5 pr-3">Date &amp; Time</th>
@@ -376,7 +393,8 @@ export function TransactionsTab({
                   <th className="py-3.5 px-3">Category / Subcategory</th>
                   <th className="py-3.5 px-3">Note / Description</th>
                   <th className="py-3.5 px-3">Type</th>
-                  <th className="py-3.5 pl-3 pr-5 text-right">Amount (IDR)</th>
+                  <th className="py-3.5 px-3 text-right">Amount (IDR)</th>
+                  <th className="py-3.5 pl-3 pr-5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-borderSubtle">
@@ -428,7 +446,7 @@ export function TransactionsTab({
                       </span>
                     </td>
                     <td
-                      className={`whitespace-nowrap py-3.5 pl-3 pr-5 text-right font-bold tabular-nums ${
+                      className={`whitespace-nowrap py-3.5 px-3 text-right font-bold tabular-nums ${
                         tx.type === "INCOME"
                           ? "text-semanticIncome"
                           : "text-semanticExpense"
@@ -439,6 +457,17 @@ export function TransactionsTab({
                         : `${tx.type === "INCOME" ? "+" : "-"}${formatIdr(
                             tx.amountIdr
                           )}`}
+                    </td>
+                    <td className="py-3.5 pl-3 pr-5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onEditTransaction(tx)}
+                        aria-label={`Edit ${tx.category} transaction`}
+                        title="Edit transaction"
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-borderSubtle bg-elevated text-textSecondary transition hover:border-accentPrimary hover:text-accentPrimary"
+                      >
+                        <Pencil className="h-4 w-4" aria-hidden="true" />
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -489,7 +518,7 @@ export function TransactionsTab({
                 {tx.note ?? tx.description ?? "No note attached"}
               </p>
 
-              <div className="mt-4 flex items-center justify-between border-t border-borderSubtle pt-3">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-borderSubtle pt-3">
                 <span className="text-[11px] tabular-nums text-textSecondary">
                   {new Date(tx.date).toLocaleDateString("id-ID", {
                     day: "2-digit",
@@ -497,19 +526,30 @@ export function TransactionsTab({
                     year: "numeric",
                   })}
                 </span>
-                <span
-                  className={`text-sm font-extrabold tabular-nums ${
-                    tx.type === "INCOME"
-                      ? "text-semanticIncome"
-                      : "text-semanticExpense"
-                  }`}
-                >
-                  {isMasked
-                    ? "Rp ••••••"
-                    : `${tx.type === "INCOME" ? "+" : "-"}${formatIdr(
-                        tx.amountIdr
-                      )}`}
-                </span>
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={`text-sm font-extrabold tabular-nums ${
+                      tx.type === "INCOME"
+                        ? "text-semanticIncome"
+                        : "text-semanticExpense"
+                    }`}
+                  >
+                    {isMasked
+                      ? "Rp ••••••"
+                      : `${tx.type === "INCOME" ? "+" : "-"}${formatIdr(
+                          tx.amountIdr
+                        )}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onEditTransaction(tx)}
+                    aria-label={`Edit ${tx.category} transaction`}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-borderSubtle bg-elevated px-3 text-xs font-semibold text-textPrimary transition hover:border-accentPrimary hover:text-accentPrimary"
+                  >
+                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Edit</span>
+                  </button>
+                </div>
               </div>
             </motion.article>
           ))}

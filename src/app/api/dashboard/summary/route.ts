@@ -130,6 +130,7 @@ export async function GET(request: NextRequest) {
       filteredTransactions,
       allTxYearsRaw,
       allCategoriesRaw,
+      allSubcategoriesRaw,
       recentImportLogs,
     ] = await Promise.all([
       prisma.wallet.findMany({
@@ -154,11 +155,35 @@ export async function GET(request: NextRequest) {
         distinct: ["category"],
         orderBy: { category: "asc" },
       }),
+      prisma.transaction.findMany({
+        where: { subcategory: { not: null } },
+        select: { category: true, subcategory: true },
+        distinct: ["category", "subcategory"],
+        orderBy: [{ category: "asc" }, { subcategory: "asc" }],
+      }),
       prisma.importLog.findMany({
         orderBy: { importedAt: "desc" },
         take: 15,
       }),
     ]);
+
+    const subcategoryMap = new Map<string, Set<string>>();
+    for (const row of allSubcategoriesRaw) {
+      const category = row.category.trim();
+      const subcategory = row.subcategory?.trim() ?? "";
+      if (!category || !subcategory) {
+        continue;
+      }
+      const existingSet = subcategoryMap.get(category) ?? new Set<string>();
+      existingSet.add(subcategory);
+      subcategoryMap.set(category, existingSet);
+    }
+    const availableSubcategoriesByCategory: Record<string, string[]> = {};
+    for (const [category, subSet] of subcategoryMap.entries()) {
+      availableSubcategoriesByCategory[category] = Array.from(subSet).sort(
+        (a, b) => a.localeCompare(b)
+      );
+    }
 
     const availableYearsSet = new Set<number>();
     for (const item of allTxYearsRaw) {
@@ -560,6 +585,7 @@ export async function GET(request: NextRequest) {
           type: t.type,
         })),
         availableCategories: allCategoriesRaw.map((c) => c.category),
+        availableSubcategoriesByCategory,
         importLogs: recentImportLogs,
       })
     );

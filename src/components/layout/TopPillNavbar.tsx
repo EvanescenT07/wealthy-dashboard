@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   ListOrdered,
   LogOut,
+  Plus,
   Wallet,
 } from "lucide-react";
 import { BrandLogoSvg } from "@/components/ui/BrandAssets";
@@ -24,6 +25,7 @@ export type DashboardTabKey =
 interface TopPillNavbarProps {
   activeTab: DashboardTabKey;
   onSelectTab: (tab: DashboardTabKey) => void;
+  onOpenAddTransaction: () => void;
   onOpenImportModal: () => void;
   onLogout: () => void;
 }
@@ -43,6 +45,7 @@ const NAV_ITEMS: Array<{
 export function TopPillNavbar({
   activeTab,
   onSelectTab,
+  onOpenAddTransaction,
   onOpenImportModal,
   onLogout,
 }: TopPillNavbarProps) {
@@ -100,12 +103,25 @@ export function TopPillNavbar({
           })}
         </nav>
 
-        {/* Action Controls: Quick Import, Circular Theme Reveal, Sign Out */}
+        {/* Action Controls: Add Transaction, Import Excel, Circular Theme Reveal, Sign Out */}
         <div className="order-2 flex items-center gap-2 lg:order-3">
           <button
             type="button"
+            onClick={onOpenAddTransaction}
+            aria-label="Add transaction"
+            title="Add transaction"
+            className="inline-flex h-11 min-w-[44px] items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 text-xs font-semibold text-white transition hover:bg-[#1E40AF] sm:px-4 sm:text-sm"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Add Transaction</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenImportModal}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-accentPrimary px-4 py-2 text-xs font-semibold text-white transition hover:opacity-95 sm:text-sm"
+            aria-label="Import Excel transactions"
+            title="Import Excel"
+            className="inline-flex h-11 min-w-[44px] items-center justify-center gap-2 rounded-full border border-borderSubtle bg-surface px-3 text-xs font-semibold text-textPrimary transition hover:bg-elevated sm:px-4 sm:text-sm"
           >
             <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
             <span className="hidden sm:inline">Import Excel</span>
