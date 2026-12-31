@@ -11,6 +11,8 @@ import {
   EyeOff,
   FileSpreadsheet,
   FileText,
+  Pencil,
+  Plus,
   Printer,
   Search,
   SlidersHorizontal,
@@ -33,6 +35,7 @@ import {
 } from "@/components/ui/SkeletonCard";
 import { Slider } from "@/components/ui/slider";
 import { SlidingTabs } from "@/components/ui/sliding-tabs";
+import type { EditableTransaction } from "@/lib/transaction-validation";
 import { formatCompactIdr, formatIdr } from "@/lib/utils";
 
 export interface DashboardSummaryData {
@@ -148,6 +151,7 @@ export interface DashboardSummaryData {
     type: "INCOME" | "EXPENSE";
   }>;
   availableCategories: string[];
+  availableSubcategoriesByCategory?: Record<string, string[]>;
   importLogs: Array<{
     id: string;
     fileName: string;
@@ -171,6 +175,8 @@ interface DashboardTabProps {
   expensePeriod: string;
   onChangeExpensePeriod: (period: string) => void;
   onOpenEditBalance: () => void;
+  onOpenAddTransaction: () => void;
+  onEditTransaction: (tx: EditableTransaction) => void;
   onOpenImportExcel: () => void;
   onExportPdf: () => void;
   onExportExcel: () => void;
@@ -210,6 +216,8 @@ export function DashboardTab({
   expensePeriod,
   onChangeExpensePeriod,
   onOpenEditBalance,
+  onOpenAddTransaction,
+  onEditTransaction,
   onOpenImportExcel,
   onExportPdf,
   onExportExcel,
@@ -890,19 +898,31 @@ export function DashboardTab({
               </p>
             </div>
 
-            <div className="relative w-full sm:w-64">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-textSecondary"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={recentSearch}
-                onChange={(e) => setRecentSearch(e.target.value)}
-                placeholder="Filter recent entries..."
-                aria-label="Search recent transactions"
-                className="min-h-[40px] w-full rounded-xl border border-borderSubtle bg-elevated pl-9 pr-3 py-1.5 text-xs text-textPrimary"
-              />
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <div className="relative flex-1 sm:w-60 sm:flex-none">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-textSecondary"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={recentSearch}
+                  onChange={(e) => setRecentSearch(e.target.value)}
+                  placeholder="Filter recent entries..."
+                  aria-label="Search recent transactions"
+                  className="min-h-[44px] w-full rounded-xl border border-borderSubtle bg-elevated pl-9 pr-3 py-1.5 text-xs text-textPrimary"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenAddTransaction}
+                aria-label="Add transaction"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1E40AF]"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Add</span>
+              </button>
             </div>
           </div>
 
@@ -910,21 +930,23 @@ export function DashboardTab({
             <div className="mt-4">
               <EmptyStateCard
                 title="No recent transactions match this view"
-                description="Import an Excel transaction history file or clear the active filter to inspect your records."
+                description="Add a single entry, import an Excel transaction history file, or clear the active filter."
+                onAddTransactionClick={onOpenAddTransaction}
                 onImportClick={onOpenImportExcel}
                 onResetFilterClick={onResetFilters}
               />
             </div>
           ) : (
             <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[560px] text-left text-xs">
+              <table className="w-full min-w-[620px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-borderSubtle text-[11px] font-semibold uppercase tracking-wider text-textSecondary">
                     <th className="pb-3 pr-3">Date</th>
                     <th className="pb-3 px-3">Wallet</th>
                     <th className="pb-3 px-3">Category</th>
                     <th className="pb-3 px-3">Note</th>
-                    <th className="pb-3 pl-3 text-right">Amount (IDR)</th>
+                    <th className="pb-3 px-3 text-right">Amount (IDR)</th>
+                    <th className="pb-3 pl-3 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-borderSubtle">
@@ -963,7 +985,7 @@ export function DashboardTab({
                         {tx.note ?? tx.description ?? "-"}
                       </td>
                       <td
-                        className={`whitespace-nowrap py-3 pl-3 text-right font-bold tabular-nums ${
+                        className={`whitespace-nowrap py-3 px-3 text-right font-bold tabular-nums ${
                           tx.type === "INCOME"
                             ? "text-semanticIncome"
                             : "text-semanticExpense"
@@ -974,6 +996,17 @@ export function DashboardTab({
                           : `${tx.type === "INCOME" ? "+" : "-"}${formatIdr(
                               tx.amountIdr
                             )}`}
+                      </td>
+                      <td className="py-3 pl-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onEditTransaction(tx)}
+                          aria-label={`Edit ${tx.category} transaction`}
+                          title="Edit transaction"
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-borderSubtle bg-elevated text-textSecondary transition hover:border-accentPrimary hover:text-accentPrimary"
+                        >
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
+                        </button>
                       </td>
                     </tr>
                   ))}

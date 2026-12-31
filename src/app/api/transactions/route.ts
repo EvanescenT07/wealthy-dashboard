@@ -1,6 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
+import { requireAuthSession } from "@/lib/auth";
 import { prisma, serializeBigInt } from "@/lib/prisma";
+import {
+  buildManualExternalHash,
+  computeCreateWalletAdjustments,
+  formatZodValidationErrors,
+  manualTransactionInputSchema,
+} from "@/lib/transaction-validation";
+
+class WalletNotFoundError extends Error {
+  constructor(walletId: string) {
+    super(`Wallet not found: ${walletId}`);
+    this.name = "WalletNotFoundError";
+  }
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -183,6 +197,143 @@ export async function GET(request: NextRequest) {
     console.error("[API GET /api/transactions] Error fetching transactions:", error);
     return NextResponse.json(
       { error: "Failed to load transactions." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const session = await requireAuthSession(request);
+    if (!session) {
+      return NextResponse.json(
+        { error: "Unauthorized access." },
+        { status: 401 }
+      );
+    }
+
+    const rawBody = await request.json();
+    const parsed = manualTransactionInputSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(formatZodValidationErrors(parsed.error), {
+        status: 400,
+      });
+    }
+
+    const data = parsed.data;
+    const txDate = new Date(data.date);
+    const amountBigInt = BigInt(data.amountIdr);
+
+    const { created, updatedWallet } = await prisma.$transaction(async (tx) => {
+      const targetWallet = await tx.wallet.findUnique({
+        where: { id: data.walletId },
+        select: { id: true },
+      });
+      if (!targetWallet) {
+        throw new WalletNotFoundError(data.walletId);
+      }
+
+      const createdTx = await tx.transaction.create({
+        data: {
+          externalHash: buildManualExternalHash(),
+          date: txDate,
+          walletId: data.walletId,
+          category: data.category,
+          subcategory: data.subcategory,
+          note: data.note,
+          description: data.description,
+          amountIdr: amountBigInt,
+          type: data.type,
+          currency: "IDR",
+        },
+        include: { wallet: true },
+      });
+
+      const [adjustment] = computeCreateWalletAdjustments(
+        data.walletId,
+        data.type,
+        amountBigInt
+      );
+
+      const nextWallet = await tx.wallet.update({
+        where: { id: adjustment.walletId },
+        data: {
+          manualBalance:
+            adjustment.delta >= BigInt(0)
+              ? { increment: adjustment.delta }
+              : { decrement: -adjustment.delta },
+        },
+        select: { manualBalance: true },
+      });
+
+      return { created: createdTx, updatedWallet: nextWallet };
+    });
+
+    return NextResponse.json(
+      serializeBigInt({
+        transaction: {
+          id: created.id,
+          externalHash: created.externalHash,
+          date: created.date,
+          walletId: created.walletId,
+          walletName: created.wallet.name,
+          walletColor: created.wallet.color,
+          walletIcon: created.wallet.icon,
+          category: created.category,
+          subcategory: created.subcategory,
+          note: created.note,
+          description: created.description,
+          amountIdr: Number(created.amountIdr),
+          type: created.type,
+          currency: created.currency,
+        },
+        updatedWalletBalance: Number(updatedWallet.manualBalance),
+      }),
+      { status: 201 }
+    );
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      console.error(
+        "[API POST /api/transactions] Malformed JSON payload:",
+        error.message
+      );
+      return NextResponse.json(
+        { error: "Invalid JSON payload." },
+        { status: 400 }
+      );
+    }
+    if (error instanceof WalletNotFoundError) {
+      return NextResponse.json(
+        { error: "Selected wallet does not exist." },
+        { status: 400 }
+      );
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      if (error.code === "P2003") {
+        return NextResponse.json(
+          { error: "Selected wallet does not exist." },
+          { status: 400 }
+        );
+      }
+      if (error.code === "P2002") {
+        return NextResponse.json(
+          { error: "Duplicate transaction identifier generated. Retry save." },
+          { status: 409 }
+        );
+      }
+      console.error(
+        "[API POST /api/transactions] Prisma error:",
+        error.code,
+        error.message
+      );
+      return NextResponse.json(
+        { error: `Database error creating transaction (${error.code}).` },
+        { status: 500 }
+      );
+    }
+    console.error("[API POST /api/transactions] Unexpected error:", error);
+    return NextResponse.json(
+      { error: "Failed to create transaction." },
       { status: 500 }
     );
   }

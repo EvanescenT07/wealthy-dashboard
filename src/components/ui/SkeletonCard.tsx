@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { AlertCircle, FileSpreadsheet, RotateCcw } from "lucide-react";
+import { AlertCircle, FileSpreadsheet, Plus, RotateCcw } from "lucide-react";
 import { EmptyLedgerIllustrationSvg } from "./BrandAssets";
 
 interface SkeletonCardProps {
@@ -42,6 +42,7 @@ export function SkeletonCard({
 interface EmptyStateCardProps {
   title: string;
   description: string;
+  onAddTransactionClick?: () => void;
   onImportClick?: () => void;
   onResetFilterClick?: () => void;
 }
@@ -49,6 +50,7 @@ interface EmptyStateCardProps {
 export function EmptyStateCard({
   title,
   description,
+  onAddTransactionClick,
   onImportClick,
   onResetFilterClick,
 }: EmptyStateCardProps) {
@@ -58,11 +60,25 @@ export function EmptyStateCard({
       <h3 className="text-base font-semibold text-textPrimary">{title}</h3>
       <p className="mt-1.5 max-w-md text-sm text-textSecondary">{description}</p>
       <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+        {onAddTransactionClick && (
+          <button
+            type="button"
+            onClick={onAddTransactionClick}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1D4ED8] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#1E40AF]"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Add Transaction
+          </button>
+        )}
         {onImportClick && (
           <button
             type="button"
             onClick={onImportClick}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-accentPrimary px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-95"
+            className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+              onAddTransactionClick
+                ? "border border-borderSubtle bg-elevated text-textPrimary hover:bg-canvas"
+                : "bg-accentPrimary text-white hover:opacity-95"
+            }`}
           >
             <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
             Import Excel Transactions

@@ -12,6 +12,7 @@ import {
 } from "@/components/layout/TopPillNavbar";
 import { EditBalanceModal } from "@/components/modals/EditBalanceModal";
 import { ImportExcelModal } from "@/components/modals/ImportExcelModal";
+import { TransactionFormModal } from "@/components/modals/TransactionFormModal";
 import { AnalyticsTab } from "@/components/tabs/AnalyticsTab";
 import {
   DashboardSummaryData,
@@ -21,6 +22,7 @@ import { ReportsTab } from "@/components/tabs/ReportsTab";
 import { TransactionsTab } from "@/components/tabs/TransactionsTab";
 import { WalletsTab } from "@/components/tabs/WalletsTab";
 import { generateFinancialReportPdf } from "@/lib/pdf";
+import type { EditableTransaction } from "@/lib/transaction-validation";
 
 const INITIAL_FILTERS: GlobalFilterState = {
   preset: "all",
@@ -51,6 +53,10 @@ export default function WealthyDashboardPage() {
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
   const [isEditBalanceOpen, setIsEditBalanceOpen] = useState<boolean>(false);
   const [focusedWalletId, setFocusedWalletId] = useState<string | null>(null);
+  const [isTransactionModalOpen, setIsTransactionModalOpen] =
+    useState<boolean>(false);
+  const [editingTransaction, setEditingTransaction] =
+    useState<EditableTransaction | null>(null);
 
   /* eslint-disable react-hooks/set-state-in-effect -- browser-only preference is restored after mount to keep SSR markup stable */
   useEffect(() => {
@@ -138,6 +144,16 @@ export default function WealthyDashboardPage() {
     setRefreshTrigger((prev) => prev + 1);
   };
 
+  const handleOpenAddTransaction = () => {
+    setEditingTransaction(null);
+    setIsTransactionModalOpen(true);
+  };
+
+  const handleOpenEditTransaction = (tx: EditableTransaction) => {
+    setEditingTransaction(tx);
+    setIsTransactionModalOpen(true);
+  };
+
   const handleExportExcel = () => {
     const params = new URLSearchParams();
     if (globalFilters.from) {
@@ -197,6 +213,7 @@ export default function WealthyDashboardPage() {
       <TopPillNavbar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        onOpenAddTransaction={handleOpenAddTransaction}
         onOpenImportModal={() => setIsImportModalOpen(true)}
         onLogout={handleLogout}
       />
@@ -230,6 +247,8 @@ export default function WealthyDashboardPage() {
               setFocusedWalletId(null);
               setIsEditBalanceOpen(true);
             }}
+            onOpenAddTransaction={handleOpenAddTransaction}
+            onEditTransaction={handleOpenEditTransaction}
             onOpenImportExcel={() => setIsImportModalOpen(true)}
             onExportPdf={handleExportPdf}
             onExportExcel={handleExportExcel}
@@ -263,6 +282,8 @@ export default function WealthyDashboardPage() {
             globalFilters={globalFilters}
             isMasked={isMasked}
             refreshTrigger={refreshTrigger}
+            onOpenAddTransaction={handleOpenAddTransaction}
+            onEditTransaction={handleOpenEditTransaction}
             onOpenImportExcel={() => setIsImportModalOpen(true)}
             onResetFilters={() => setGlobalFilters(INITIAL_FILTERS)}
           />
@@ -308,6 +329,28 @@ export default function WealthyDashboardPage() {
           isDefault: w.isDefault,
         }))}
         focusedWalletId={focusedWalletId}
+        onSaved={triggerGlobalRefresh}
+      />
+
+      <TransactionFormModal
+        isOpen={isTransactionModalOpen}
+        onClose={() => {
+          setIsTransactionModalOpen(false);
+          setEditingTransaction(null);
+        }}
+        wallets={(summaryData?.wallets ?? []).map((w) => ({
+          id: w.id,
+          name: w.name,
+          color: w.color,
+          manualBalance: w.manualBalance,
+          isVisible: w.isVisible,
+        }))}
+        availableCategories={summaryData?.availableCategories ?? []}
+        availableSubcategoriesByCategory={
+          summaryData?.availableSubcategoriesByCategory ?? {}
+        }
+        initialTransaction={editingTransaction}
+        isMasked={isMasked}
         onSaved={triggerGlobalRefresh}
       />
     </div>
